@@ -15,6 +15,19 @@
 
 ---
 
+## Table of Content
+
+- [Цілі дослідження](#цілі-дослідження)
+- [Dataset](#dataset)
+- [Directory `notebooks` Structure](#directory-notebooks-structure)
+  - [MovieLens1M_EDA](#movielens1m_edaipynb)
+  - [PopularityBasedRecSys](#popularitybasedrecsysipynb)
+  - [ALSRecSys](#alsrecsysipynb)
+  - [HybridTwoTowerRecSys](#hybridtwotowerrecsysipynb)
+- [Метрики оцінювання](#метрики-оцінювання)
+- [Результати експериментів](#результати-експериментів)
+- [Висновки](#висновки-та-подальша-робота)
+
 ## Цілі дослідження
 
 Основними цілями цього дослідження є:
