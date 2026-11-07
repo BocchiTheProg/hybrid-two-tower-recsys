@@ -1,17 +1,18 @@
 import os
-import re
 import logging
 from contextlib import asynccontextmanager
-from typing import List
 
-import pandas as pd
 import numpy as np
 import torch
 import faiss
-from fastapi import FastAPI, HTTPException, Query
-from pydantic import BaseModel
+from fastapi import FastAPI, HTTPException, Query, Depends
+from sqlmodel import Session, select
 from sentence_transformers import SentenceTransformer
 
+from src.config import MODEL_PATH
+from src.db.database import engine, get_session
+from src.db.schemas import User, Movie, Rating
+from src.models import RecommendationResponse, MovieRecommendation, HealthCheckResponse
 from src.model.model import TwoTowerModel
 
 # Configure basic logging
@@ -23,26 +24,6 @@ app_state = {}
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
-# Pydantic Schemas for Response Validation
-class MovieRecommendation(BaseModel):
-    movieId: int
-    title: str
-    genres: str
-
-
-class RecommendationResponse(BaseModel):
-    userId: int
-    recommendations: List[MovieRecommendation]
-
-
-class HealthCheckResponse(BaseModel):
-    status: str
-
-
-def clean_title(title: str) -> str:
-    return re.sub(r'\s*\(\d{4}\)\s*$', '', title).strip()
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
@@ -51,113 +32,76 @@ async def lifespan(app: FastAPI):
     """
     logger.info(f"Starting application on device: {device}")
 
-    # Load Datasets
-    try:
-        users_df = pd.read_csv('data/users.csv')
-        movies_df = pd.read_csv('data/movies.csv')
-        ratings_df = pd.read_csv('data/ratings.csv')
-    except FileNotFoundError as e:
-        logger.error("Data files not found. Ensure 'users.csv', 'movies.csv', and 'ratings.csv' are present.")
-        raise e
+    with Session(engine) as session:
+        # Fetch DB Metadata to dynamically size PyTorch embeddings
+        users = session.exec(select(User)).all()
+        movies = session.exec(select(Movie).order_by(Movie.item_idx)).all()
 
-    users_df = users_df.drop('zip', axis=1, errors='ignore')
+        if not users or not movies:
+            logger.warning("Database is empty. Please run src.ingest script.")
+            yield
+            return
 
-    # Mappings
-    unique_users = users_df['userId'].unique()
-    unique_movies = movies_df['movieId'].unique()
+        num_users = max(u.user_idx for u in users) + 1
+        num_items = max(m.item_idx for m in movies) + 1
+        num_genders = len(set(u.gender_idx for u in users))
+        num_age_groups = len(set(u.age_idx for u in users))
+        num_occ_groups = len(set(u.occ_idx for u in users))
 
-    user2idx = {user_id: idx for idx, user_id in enumerate(unique_users)}
-    item2idx = {item_id: idx for idx, item_id in enumerate(unique_movies)}
-    idx2item = {idx: item_id for idx, item_id in enumerate(unique_movies)}
+        # Reproduce genre vectors
+        all_genres = set()
+        for m in movies:
+            all_genres.update(m.genres.split('|'))
+        genre2idx = {g: i for i, g in enumerate(sorted(all_genres))}
+        num_genres = len(genre2idx)
 
-    users_df['user_idx'] = users_df['userId'].map(user2idx)
-    users_df['gender_idx'] = users_df['gender'].astype('category').cat.codes
-    users_df['age_idx'] = users_df['age'].astype('category').cat.codes
-    users_df['occ_idx'] = users_df['occupation'].astype('category').cat.codes
+        # Initialize and Load Model
+        model = TwoTowerModel(
+            num_users=num_users, num_genders=num_genders, num_age_groups=num_age_groups,
+            num_occ_groups=num_occ_groups, num_items=num_items, num_genres=num_genres, out_dim=128
+        ).to(device)
 
-    movies_df['item_idx'] = movies_df['movieId'].map(item2idx)
+        if os.path.exists(MODEL_PATH):
+            model.load_state_dict(torch.load(MODEL_PATH, map_location=device, weights_only=True))
+            logger.info("Loaded PyTorch model weights.")
+        model.eval()
 
-    all_genres = set()
-    for genres in movies_df['genres'].str.split('|'):
-        all_genres.update(genres)
-    genre2idx = {g: i for i, g in enumerate(sorted(all_genres))}
+        # Compute Item Embeddings for FAISS
+        logger.info("Computing catalog item embeddings...")
+        text_model = SentenceTransformer('all-MiniLM-L6-v2').to(device)
 
-    def get_multi_hot_genres(genres_str):
-        vec = np.zeros(len(genre2idx), dtype=np.float32)
-        for g in genres_str.split('|'):
-            if g in genre2idx:
-                vec[genre2idx[g]] = 1.0
-        return vec
+        def get_multi_hot(g_str):
+            vec = np.zeros(num_genres, dtype=np.float32)
+            for g in g_str.split('|'):
+                if g in genre2idx:
+                    vec[genre2idx[g]] = 1.0
+            return vec
 
-    movies_df['genre_vec'] = movies_df['genres'].apply(get_multi_hot_genres)
-    movies_sorted = movies_df.sort_values('item_idx')
-    movies_sorted['title_clean'] = movies_sorted['title'].apply(clean_title)
+        titles = [m.title_clean for m in movies]
+        catalog_titles = text_model.encode(titles, convert_to_tensor=True, device=device)
+        catalog_item_idx = torch.tensor([m.item_idx for m in movies], dtype=torch.long).to(device)
+        catalog_genres = torch.tensor(np.stack([get_multi_hot(m.genres) for m in movies]), dtype=torch.float32).to(
+            device)
 
-    # Create Model Infrastructure
-    num_users = len(user2idx)
-    num_items = len(item2idx)
-    num_genders = len(set(users_df['gender_idx']))
-    num_age_groups = len(set(users_df['age_idx']))
-    num_occ_groups = len(set(users_df['occ_idx']))
-    num_genres = len(genre2idx)
+        with torch.no_grad():
+            item_embs_np = model.item_tower(catalog_item_idx, catalog_genres, catalog_titles).cpu().numpy()
 
-    model = TwoTowerModel(
-        num_users=num_users,
-        num_genders=num_genders,
-        num_age_groups=num_age_groups,
-        num_occ_groups=num_occ_groups,
-        num_items=num_items,
-        num_genres=num_genres,
-        out_dim=128,
-        temperature=0.05
-    ).to(device)
+        # Build FAISS HNSW Index (Production Grade ANN)
+        # Using METRIC_INNER_PRODUCT because vectors are L2 Normalized (equivalent to Cosine Sim)
+        embedding_dim = item_embs_np.shape[1]
+        M = 32  # Number of neighbors for HNSW graph
+        index = faiss.IndexHNSWFlat(embedding_dim, M, faiss.METRIC_INNER_PRODUCT)
+        index.add(item_embs_np)
+        logger.info(f"FAISS HNSW Index built with {index.ntotal} items.")
 
-    # Load pre-trained weights
-    model_path = 'src/model/hybrid_two_tower.pth'
-    if os.path.exists(model_path):
-        model.load_state_dict(torch.load(model_path, map_location=device, weights_only=True))
-        logger.info(f"Loaded model weights from {model_path}")
-    else:
-        logger.warning(f"Model file {model_path} not found. Using randomly initialized weights.")
+        # Create fast mapping to translate FAISS item_idx back to movie_id
+        idx2movie_id = {m.item_idx: m.movie_id for m in movies}
 
-    model.eval()
-
-    # Generate Catalog Data for Item Embeddings
-    logger.info("Loading SentenceTransformer for titles...")
-    text_model = SentenceTransformer('all-MiniLM-L6-v2').to(device)
-
-    logger.info("Precomputing item embeddings...")
-    with torch.no_grad():
-        catalog_titles = text_model.encode(
-            movies_sorted['title_clean'].tolist(),
-            convert_to_tensor=True,
-            device=device
-        )
-        catalog_item_idx = torch.tensor(movies_sorted['item_idx'].values, dtype=torch.long).to(device)
-        catalog_genres = torch.tensor(np.stack(movies_sorted['genre_vec'].values), dtype=torch.float32).to(device)
-
-        item_embs_np = model.item_tower(catalog_item_idx, catalog_genres, catalog_titles).cpu().numpy()
-
-    # Build FAISS Index
-    embedding_dim = item_embs_np.shape[1]
-    index = faiss.IndexFlatIP(embedding_dim)
-    index.add(item_embs_np)
-    logger.info(f"FAISS Index ready with {index.ntotal} items.")
-
-    # Precompute watched items for efficient filtering
-    # Group into native Python sets for fast O(1) lookup during inference
-    watched_user_items = ratings_df.groupby("userId")["movieId"].apply(set).to_dict()
-
-    # Make data accessible to endpoints
-    app_state.update({
-        'model': model,
-        'index': index,
-        'users_df': users_df.set_index("userId"),
-        'movies_df': movies_df,
-        'user2idx': user2idx,
-        'idx2item': idx2item,
-        'watched_user_items': watched_user_items
-    })
+        app_state.update({
+            'model': model,
+            'index': index,
+            'idx2movie_id': idx2movie_id
+        })
 
     logger.info("Application startup complete.")
     yield
@@ -184,57 +128,54 @@ def healthcheck():
 @app.get("/recommendations/{user_id}", response_model=RecommendationResponse, tags=["Recommendations"])
 def get_recommendations(
         user_id: int,
-        top_k: int = Query(10, ge=1, le=100, description="Number of recommendations to retrieve")
+        top_k: int = Query(10, ge=1, le=100, description="Number of recommendations to retrieve"),
+        db: Session = Depends(get_session)
 ):
     """Retrieve top_k personalized movie recommendations for a given user."""
+    user = db.get(User, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
 
-    if user_id not in app_state['user2idx']:
-        raise HTTPException(status_code=404, detail=f"User {user_id} not found in the catalog.")
+    # Fetch movies already rated by user to exclude them
+    watched_query = select(Rating.movie_id).where(Rating.user_id == user_id)
+    seen_movie_ids = set(db.exec(watched_query).all())
 
     model = app_state['model']
-    u_f = app_state['users_df'].loc[user_id]
 
-    # Process User Features
-    u_idx_t = torch.tensor([u_f['user_idx']], dtype=torch.long).to(device)
-    gender_t = torch.tensor([u_f['gender_idx']], dtype=torch.long).to(device)
-    age_t = torch.tensor([u_f['age_idx']], dtype=torch.long).to(device)
-    occ_t = torch.tensor([u_f['occ_idx']], dtype=torch.long).to(device)
+    # Model Inference
+    u_idx_t = torch.tensor([user.user_idx], dtype=torch.long).to(device)
+    gender_t = torch.tensor([user.gender_idx], dtype=torch.long).to(device)
+    age_t = torch.tensor([user.age_idx], dtype=torch.long).to(device)
+    occ_t = torch.tensor([user.occ_idx], dtype=torch.long).to(device)
 
     # Get User Vector
     with torch.no_grad():
         query_vector = model.user_tower(u_idx_t, gender_t, age_t, occ_t).cpu().numpy()
 
-    # FAISS Search (Fetch buffer to account for already seen items)
-    # Using top_k + 100 ensures we don't run out of candidates if a user has rated many movies
-    buffer_size = top_k + 100
+    # HNSW Search (fetching extra to account for filtering already seen items)
+    buffer_size = top_k + len(seen_movie_ids) + 20
     distances, indices = app_state['index'].search(query_vector, k=buffer_size)
 
-    # Filter out items the user has already rated
-    seen_items = app_state['watched_user_items'].get(user_id, set())
-
     recs = []
-    for idx in indices[0]:
-        item_id = app_state['idx2item'][idx]
-        if item_id not in seen_items:
-            recs.append(item_id)
+    for item_idx in indices[0]:
+        # HNSW might return -1 if it can't find enough neighbors
+        if item_idx == -1:
+            continue
+
+        movie_id = app_state['idx2movie_id'][item_idx]
+        if movie_id not in seen_movie_ids:
+            recs.append(movie_id)
         if len(recs) == top_k:
             break
 
-    # Fetch Movie Metadata
-    movies_df = app_state['movies_df']
-    recommended_movies = movies_df[movies_df["movieId"].isin(recs)].copy()
+    # 6. Resolve final metadata from DB
+    rec_movies = db.exec(select(Movie).where(Movie.movie_id.in_(recs))).all()
+    movie_map = {m.movie_id: m for m in rec_movies}
 
-    # Ensure the dataframe is sorted by the recommendation order
-    recommended_movies['rec_order'] = recommended_movies['movieId'].apply(lambda x: recs.index(x))
-    recommended_movies = recommended_movies.sort_values('rec_order')
-
+    # Preserve order returned by FAISS
     formatted_recs = [
-        MovieRecommendation(
-            movieId=row["movieId"],
-            title=row["title"],
-            genres=row["genres"]
-        )
-        for _, row in recommended_movies.iterrows()
+        MovieRecommendation(movieId=m_id, title=movie_map[m_id].title, genres=movie_map[m_id].genres)
+        for m_id in recs if m_id in movie_map
     ]
 
     return RecommendationResponse(userId=user_id, recommendations=formatted_recs)
