@@ -1,8 +1,8 @@
 import pandas as pd
 import re
 from sqlmodel import SQLModel, Session, select
-from src.db.database import engine
-from src.db.schemas import User
+from database import engine
+from schemas import User
 
 
 def clean_title(title: str) -> str:
