@@ -1,7 +1,8 @@
 import pandas as pd
 import re
-from sqlmodel import SQLModel
+from sqlmodel import SQLModel, Session, select
 from src.db.database import engine
+from src.db.schemas import User
 
 
 def clean_title(title: str) -> str:
@@ -11,6 +12,12 @@ def clean_title(title: str) -> str:
 def ingest_data():
     print("Creating database tables...")
     SQLModel.metadata.create_all(engine)
+
+    # Only ingest if DB is empty
+    with Session(engine) as session:
+        if session.exec(select(User)).first():
+            print("Database already populated. Skipping ingestion.")
+            return
 
     print("Loading CSVs...")
     users_df = pd.read_csv('data/users.csv').drop('zip', axis=1, errors='ignore')
