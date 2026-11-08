@@ -25,5 +25,15 @@ services:
       db:
         condition: service_healthy
 
+  frontend:
+    build: ./frontend # Uses the Dockerfile in the frontend/ directory
+    ports:
+      - "8501:8501"
+    environment:
+      # Tell the frontend to talk to the 'api' container within the Docker network
+      API_URL: http://api:8000
+    depends_on:
+      - api
+
 volumes:
   pgdata:
