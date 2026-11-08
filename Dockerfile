@@ -8,6 +8,8 @@ WORKDIR /app
 # Install system dependencies required for FAISS and psycopg
 RUN apt-get update && apt-get install -y libpq-dev gcc && rm -rf /var/lib/apt/lists/*
 
+RUN pip install --no-cache-dir --upgrade pip
+
 COPY requirements.txt .
 
 # Install all requirements (PyTorch - only CPU)
@@ -15,8 +17,9 @@ RUN pip install --no-cache-dir -r requirements.txt --extra-index-url https://dow
 
 # Copy the source code, CSVs, and model weights
 COPY main.py .
-COPY ./src app/src
-COPY ./data app/data
+COPY ./src ./src
+COPY ./data ./data
+COPY ./tests ./tests
 
 ENV HF_HOME=/app/.cache
 RUN mkdir -p /app/.cache && chown -R appuser:appuser /app

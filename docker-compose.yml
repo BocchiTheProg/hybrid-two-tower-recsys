@@ -24,8 +24,6 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    volumes:
-      - .:/app # Maps local directory for easier development
 
 volumes:
   pgdata:
