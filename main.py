@@ -8,11 +8,12 @@ import faiss
 from fastapi import FastAPI, HTTPException, Query, Depends
 from sqlmodel import Session, select
 from sentence_transformers import SentenceTransformer
+import torch.nn.functional as F
 
 from src.config import MODEL_PATH
 from src.db.database import engine, get_session
 from src.db.schemas import User, Movie, Rating
-from src.models import RecommendationResponse, MovieRecommendation, HealthCheckResponse
+from src.models import RecommendationResponse, MovieRecommendation, HealthCheckResponse, DemographicRequest
 from src.model.model import TwoTowerModel
 
 # Configure basic logging
@@ -168,7 +169,7 @@ def get_recommendations(
         if len(recs) == top_k:
             break
 
-    # 6. Resolve final metadata from DB
+    # Resolve final metadata from DB
     rec_movies = db.exec(select(Movie).where(Movie.movie_id.in_(recs))).all()
     movie_map = {m.movie_id: m for m in rec_movies}
 
@@ -179,3 +180,55 @@ def get_recommendations(
     ]
 
     return RecommendationResponse(userId=user_id, recommendations=formatted_recs)
+
+
+@app.post("/recommendations/demographics", response_model=RecommendationResponse, tags=["Recommendations"])
+def get_recommendations_by_demographics(
+        request: DemographicRequest,
+        db: Session = Depends(get_session)
+):
+    """Cold-start recommendations based on demographic segments."""
+
+    print("Hello")
+    # Map raw demographic inputs to the exact integer categories used in training
+    if request.gender not in ["F", "M"]:
+        raise HTTPException(status_code=400, detail="Gender must be 'F' or 'M'")
+
+    age_map = {1: 0, 18: 1, 25: 2, 35: 3, 45: 4, 50: 5, 56: 6}
+    if request.age not in age_map:
+        raise HTTPException(status_code=400, detail=f"Age must be one of {list(age_map.keys())}")
+
+    gender_idx = 0 if request.gender == "F" else 1
+    age_idx = age_map[request.age]
+    occ_idx = request.occupation
+
+    model = app_state['model']
+
+    with torch.no_grad():
+        # Extract specific demographic embeddings
+        g = model.user_tower.gender_emb(torch.tensor([gender_idx], dtype=torch.long).to(device))
+        a = model.user_tower.age_emb(torch.tensor([age_idx], dtype=torch.long).to(device))
+        o = model.user_tower.occ_emb(torch.tensor([occ_idx], dtype=torch.long).to(device))
+
+        # Calculate "Average User" embedding to stand in for the missing ID
+        mean_u_emb = model.user_tower.user_emb.weight.mean(dim=0, keepdim=True)
+
+        # Concatenate and pass through the MLP manually
+        x = torch.cat([mean_u_emb, g, a, o], dim=-1)
+        query_vector = F.normalize(model.user_tower.mlp(x), p=2, dim=-1).cpu().numpy()
+
+    # Search FAISS (No need to filter "seen" movies since the user is anonymous)
+    distances, indices = app_state['index'].search(query_vector, k=request.top_k)
+    print(indices[0])
+
+    recs = [app_state['idx2movie_id'][idx] for idx in indices[0] if idx != -1]
+
+    rec_movies = db.exec(select(Movie).where(Movie.movie_id.in_(recs))).all()
+    movie_map = {m.movie_id: m for m in rec_movies}
+
+    formatted_recs = [
+        MovieRecommendation(movieId=m_id, title=movie_map[m_id].title, genres=movie_map[m_id].genres)
+        for m_id in recs if m_id in movie_map
+    ]
+
+    return RecommendationResponse(userId=None, recommendations=formatted_recs)
