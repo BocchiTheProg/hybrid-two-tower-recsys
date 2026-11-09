@@ -16,6 +16,8 @@ class Movie(SQLModel, table=True):
     title: str
     title_clean: str
     genres: str
+    avg_rating: float = Field(default=0.0)
+    rating_count: int = Field(default=0)
 
 class Rating(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)

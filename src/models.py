@@ -7,6 +7,8 @@ class MovieRecommendation(BaseModel):
     movieId: int
     title: str
     genres: str
+    avgRating: float
+    ratingCount: int
 
 class RecommendationResponse(BaseModel):
     userId: Optional[int] = None  # Optional to support anonymous users

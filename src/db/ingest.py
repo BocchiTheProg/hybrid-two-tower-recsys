@@ -45,7 +45,17 @@ def ingest_data():
     print("Processing Movies...")
     movies_df['item_idx'] = movies_df['movieId'].map(item2idx)
     movies_df['title_clean'] = movies_df['title'].apply(clean_title)
-    movies_db_df = movies_df[['movieId', 'item_idx', 'title', 'title_clean', 'genres']].rename(
+
+    # Pre-calculate movie rating statistics (average rating and total count)
+    movie_stats = ratings_df.groupby('movieId')['rating'].agg(
+        avg_rating='mean',
+        rating_count='count'
+    ).reset_index()
+
+    movies_df = movies_df.merge(movie_stats, on='movieId', how='left')
+    movies_df['avg_rating'] = movies_df['avg_rating'].round(2).fillna(0.0)
+    movies_df['rating_count'] = movies_df['rating_count'].fillna(0).astype(int)
+    movies_db_df = movies_df[['movieId', 'item_idx', 'title', 'title_clean', 'genres', 'avg_rating', 'rating_count']].rename(
         columns={'movieId': 'movie_id'})
 
     # Process Ratings

@@ -108,7 +108,13 @@ def get_recommendations(
 
     # Preserve order returned by FAISS
     formatted_recs = [
-        MovieRecommendation(movieId=m_id, title=movie_map[m_id].title, genres=movie_map[m_id].genres)
+        MovieRecommendation(
+            movieId=m_id,
+            title=movie_map[m_id].title,
+            genres=movie_map[m_id].genres,
+            avgRating=movie_map[m_id].avg_rating,
+            ratingCount=movie_map[m_id].rating_count
+        )
         for m_id in recs if m_id in movie_map
     ]
 
@@ -159,7 +165,13 @@ def get_recommendations_by_demographics(
     movie_map = {m.movie_id: m for m in rec_movies}
 
     formatted_recs = [
-        MovieRecommendation(movieId=m_id, title=movie_map[m_id].title, genres=movie_map[m_id].genres)
+        MovieRecommendation(
+            movieId=m_id,
+            title=movie_map[m_id].title,
+            genres=movie_map[m_id].genres,
+            avgRating=movie_map[m_id].avg_rating,
+            ratingCount=movie_map[m_id].rating_count
+        )
         for m_id in recs if m_id in movie_map
     ]
 
