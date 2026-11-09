@@ -1,4 +1,5 @@
 import os
+import re
 import requests
 import streamlit as st
 
@@ -20,31 +21,59 @@ st.markdown("""
         color: white;
     }
     .movie-title {
-        font-size: 1.2rem;
+        font-size: 1.15rem;
         font-weight: bold;
         margin-bottom: 5px;
     }
     .movie-genres {
-        font-size: 0.9rem;
+        font-size: 0.85rem;
         color: #a6accd;
     }
-    .movie-rating {
+    .user-rating-badge {
         margin-top: 10px;
-        font-size: 0.95rem;
-        color: #ffd700;
-        font-weight: bold;
+        font-size: 0.9rem;
+        color: #ffbd45;
+        font-weight: 600;
+    }
+    .avg-rating-badge {
+        margin-top: 10px;
+        font-size: 0.88rem;
+        color: #4cd137;
+        font-weight: 500;
     }
 </style>
 """, unsafe_allow_html=True)
 
+def fix_title_articles(title: str) -> str:
+    """Moves trailing articles in titles back to the front (e.g. 'Matrix, The (1999)' -> 'The Matrix (1999)')."""
+    match = re.match(
+        r'^(.*?),\s*(The|A|An|Der|Die|Das|Le|La|Les|L\'|El|Los|Las)\b(.*)$',
+        title,
+        re.IGNORECASE
+    )
+    if match:
+        main_title, article, rest = match.groups()
+        space = "" if article.endswith("'") else " "
+        return f"{article}{space}{main_title}{rest}"
+    return title
 
-def render_movie_card(title, genres, rating=None):
-    rating_html = f"<div class='movie-rating'>⭐ {rating}/5.0</div>" if rating else ""
+
+def render_movie_card(title: str, genres: str, user_rating: float = None, avg_rating: float = None,
+                      rating_count: int = None):
+    formatted_title = fix_title_articles(title)
+    genres_formatted = genres.replace('|', ' • ')
+
+    badge_html = ""
+    if user_rating is not None:
+        badge_html = f"<div class='user-rating-badge'>Your rating: ⭐ {user_rating:.1f} / 5.0</div>"
+    elif avg_rating is not None and rating_count is not None:
+        badge_html = f"<div class='avg-rating-badge'>Avg rating: ⭐ {avg_rating:.2f} / 5.0 ({rating_count:,} ratings)</div>"
+
     st.markdown(f"""
         <div class="movie-card">
-            <div class="movie-title">{title}</div>
-            <div class="movie-genres">{genres.replace('|', ' • ')}</div>
-            {rating_html}
+            <div class="movie-title">{formatted_title}</div>
+            <div class="movie-genres">{genres_formatted}</div>
+            {badge_html}
         </div>
     """, unsafe_allow_html=True)
 
@@ -85,12 +114,21 @@ if app_mode == "For Existing Users":
                     with col_hist:
                         st.subheader("Because you liked... 🎬")
                         for movie in hist_data:
-                            render_movie_card(movie["title"], movie["genres"], movie["rating"])
+                            render_movie_card(
+                                title=movie["title"],
+                                genres=movie["genres"],
+                                user_rating=movie["rating"]
+                            )
 
                     with col_rec:
                         st.subheader("You might also like... 🍿")
                         for movie in rec_data:
-                            render_movie_card(movie["title"], movie["genres"])
+                            render_movie_card(
+                                title=movie["title"],
+                                genres=movie["genres"],
+                                avg_rating=movie["avgRating"],
+                                rating_count=movie["ratingCount"]
+                            )
 
             except requests.exceptions.ConnectionError:
                 st.error("Failed to connect to the API. Is the backend running?")
@@ -151,7 +189,12 @@ elif app_mode == "For New Users (Cold Start)":
                     grid_cols = st.columns(2)
                     for idx, movie in enumerate(rec_data):
                         with grid_cols[idx % 2]:
-                            render_movie_card(movie["title"], movie["genres"])
+                            render_movie_card(
+                                title=movie["title"],
+                                genres=movie["genres"],
+                                avg_rating=movie["avgRating"],
+                                rating_count=movie["ratingCount"]
+                            )
                 else:
                     st.error(f"Error: {rec_res.text}")
 
