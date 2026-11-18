@@ -37,10 +37,9 @@ def test_get_recommendations_by_demographics(client):
     payload = {
         "gender": "M",
         "age": 25,
-        "occupation": 12,
-        "top_k": 5
+        "occupation": 12
     }
-    response = client.post("/recommendations/demographics", json=payload)
+    response = client.post("/recommendations/demographics?top_k=5", json=payload)
     assert response.status_code == 200
     data = response.json()
     assert data["userId"] is None
@@ -51,10 +50,9 @@ def test_get_recommendations_by_demographics_invalid_age(client):
     payload = {
         "gender": "M",
         "age": 99,  # Invalid age category
-        "occupation": 12,
-        "top_k": 5
+        "occupation": 12
     }
-    response = client.post("/recommendations/demographics", json=payload)
+    response = client.post("/recommendations/demographics?top_k=5", json=payload)
     assert response.status_code == 400
     assert "Age must be one of" in response.json()["detail"]
 
@@ -62,9 +60,8 @@ def test_get_recommendations_by_demographics_invalid_gender(client):
     payload = {
         "gender": "X",  # Invalid gender
         "age": 25,
-        "occupation": 12,
-        "top_k": 5
+        "occupation": 12
     }
-    response = client.post("/recommendations/demographics", json=payload)
+    response = client.post("/recommendations/demographics?top_k=5", json=payload)
     assert response.status_code == 400
     assert response.json()["detail"] == "Gender must be 'F' or 'M'"
