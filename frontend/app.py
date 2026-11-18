@@ -92,7 +92,7 @@ if app_mode == "For Existing Users":
     with col1:
         user_id = st.number_input("User ID", min_value=1, value=2, step=1)
     with col2:
-        top_k = st.slider("Number of recommendations", min_value=5, max_value=20, value=10, step=1)
+        top_k = st.slider("Number of recommendations", min_value=5, max_value=50, value=10, step=1)
 
     if st.button("Get Recommendations", type="primary"):
         with st.spinner("Analyzing your preferences..."):
@@ -166,7 +166,7 @@ elif app_mode == "For New Users (Cold Start)":
             occ_display = st.selectbox("Occupation", list(occ_map.keys()))
             occ = occ_map[occ_display]
 
-        top_k = st.slider("Number of recommendations", 5, 20, 10)
+        top_k = st.slider("Number of recommendations", min_value=5, max_value=50, value=10, step=1)
         submitted = st.form_submit_button("Discover Movies", type="primary")
 
     if submitted:
