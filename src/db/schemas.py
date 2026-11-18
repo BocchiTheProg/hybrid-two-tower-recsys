@@ -21,6 +21,6 @@ class Movie(SQLModel, table=True):
 
 class Rating(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
-    user_id: int = Field(index=True)
-    movie_id: int = Field(index=True)
+    user_id: int = Field(index=True, foreign_key="user.user_id")
+    movie_id: int = Field(index=True, foreign_key="movie.movie_id")
     rating: float
