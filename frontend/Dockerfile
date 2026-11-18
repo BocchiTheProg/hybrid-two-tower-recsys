@@ -16,7 +16,5 @@ USER appuser
 
 EXPOSE 8501
 
-# Streamlit healthcheck/placeholder
-CMD ["streamlit", "hello"]
 # Run Streamlit
 CMD ["streamlit", "run", "app.py", "--server.port=8501", "--server.address=0.0.0.0"]
