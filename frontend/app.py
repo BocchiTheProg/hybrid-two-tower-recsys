@@ -176,9 +176,8 @@ elif app_mode == "For New Users (Cold Start)":
                     "gender": gender,
                     "age": age,
                     "occupation": occ,
-                    "top_k": top_k
                 }
-                rec_res = requests.post(f"{API_URL}/recommendations/demographics", json=payload)
+                rec_res = requests.post(f"{API_URL}/recommendations/demographics", params={"top_k": top_k}, json=payload)
 
                 if rec_res.status_code == 200:
                     rec_data = rec_res.json().get("recommendations", [])

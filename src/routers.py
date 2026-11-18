@@ -125,6 +125,7 @@ def get_recommendations(
 def get_recommendations_by_demographics(
         request: Request,
         demographics: DemographicRequest,
+        top_k: int = Query(10, ge=1, le=100),
         db: Session = Depends(get_session)
 ):
     """Cold-start recommendations based on demographic segments."""
@@ -158,7 +159,7 @@ def get_recommendations_by_demographics(
         query_vector = F.normalize(model.user_tower.mlp(x), p=2, dim=-1).cpu().numpy()
 
     # Search FAISS (No need to filter "seen" movies since the user is anonymous)
-    distances, indices = index.search(query_vector, k=demographics.top_k)
+    distances, indices = index.search(query_vector, k=top_k)
     recs = [idx2movie_id[idx] for idx in indices[0] if idx != -1]
 
     rec_movies = db.exec(select(Movie).where(Movie.movie_id.in_(recs))).all()
