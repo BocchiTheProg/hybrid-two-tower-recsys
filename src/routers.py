@@ -60,7 +60,7 @@ def get_user_top_rated(
 def get_recommendations(
         request: Request,
         user_id: int,
-        top_k: int = Query(10, ge=1, le=100),
+        top_k: int = Query(10, ge=1, le=1000),
         db: Session = Depends(get_session)
 ):
     """Retrieve personalized recommendations for an existing user."""
@@ -125,7 +125,7 @@ def get_recommendations(
 def get_recommendations_by_demographics(
         request: Request,
         demographics: DemographicRequest,
-        top_k: int = Query(10, ge=1, le=100),
+        top_k: int = Query(10, ge=1, le=1000),
         db: Session = Depends(get_session)
 ):
     """Cold-start recommendations based on demographic segments."""
