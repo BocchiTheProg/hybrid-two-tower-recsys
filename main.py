@@ -84,7 +84,7 @@ async def lifespan(app: FastAPI):
         with torch.no_grad():
             item_embs_np = model.item_tower(catalog_item_idx, catalog_genres, catalog_titles).cpu().numpy()
 
-        # Build FAISS HNSW Index (Production Grade ANN)
+        # Build FAISS HNSW Index (Production Grade ANNS)
         # Using METRIC_INNER_PRODUCT because vectors are L2 Normalized (equivalent to Cosine Sim)
         embedding_dim = item_embs_np.shape[1]
         M = 32  # Number of neighbors for HNSW graph
