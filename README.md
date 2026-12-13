@@ -26,9 +26,10 @@
   - [HybridTwoTowerRecSys](#hybridtwotowerrecsysipynb)
 - [Метрики оцінювання](#метрики-оцінювання)
 - [Результати експериментів](#результати-експериментів)
+- [Repository Structure](#repository-structure)
 - [Висновки](#висновки-та-подальша-робота)
 
-## Цілі дослідження
+## Задачі дослідження
 
 Основними цілями цього дослідження є:
 
@@ -207,6 +208,49 @@ Notebook включає:
 Модель, яка демонструє кращі результати під час офлайн-оцінювання, не обов’язково забезпечить кращі бізнес-показники або вищий рівень залученості користувачів після впровадження. На реальну ефективність можуть впливати **багато додаткових факторів**, зокрема **поведінка користувачів**, різноманітність рекомендацій, затримка (latency), масштабованість системи та **загальний користувацький досвід**.
 
 Тому результати, представлені в цьому дослідженні, слід розглядати як **порівняння в межах офлайн-експерименту**.
+
+---
+
+## Repository Structure
+
+Структура усього репозиторію разом із реалізованим **програмним комплексом** (standalone microservice) для рекомендації фільмів з використанням запропонованої гібридної моделі.
+
+```text
+├── data/                       # MovieLens 1M data
+│   ├── movies.csv              # Movie catalog metadata
+│   ├── ratings.csv             # User-movie interaction
+│   └── users.csv               # User demographic data
+├── frontend/                   # Interactive Streamlit web interface
+│   ├── app.py                  # Web UI for existing user recommendations and demographic cold-start queries
+│   ├── Dockerfile              # Non-root container definition for the frontend service
+│   └── requirements.txt        # Frontend Python dependencies (Streamlit, Requests)
+├── notebooks/                  # Jupyter notebooks for analysis, models creation and evaluation
+│   ├── static_plotly_plots/    # Directory for storing static images of Plotly plots
+│   ├── 1_MovieLens1M_EDA       # EDA of the MovieLens 1M dataset
+│   ├── 2_PupularityBasedRecSys # Implementation and evaluation of a recommendation system based on item popularity
+│   ├── 3_ALSRecSys             # Implementation of collaborative filtering using the ALS algorithm, including hyperparameter tuning
+│   ├── 4_SimpleTwoTowerRecSys  # Implementation, training, evaluation, and modeling of the recommendation process using a Two-Tower architecture that uses only collaborative information (Neural Matrix Factorization)
+│   └── 5_HybridTwoTowerRecSys  # Implementation, training, evaluation, and modeling of the recommendation process based on a hybrid Two-Tower architecture
+├── src/                        # Backend FastAPI microservice and ML inference logic
+│   ├── db/                     # Work with Database
+│   │   ├── database.py         # PostgreSQL engine setup and SQLModel session management
+│   │   ├── ingest.py           # ETL script to create tables, compute movie rating stats, and load CSVs
+│   │   └── schemas.py          # SQLModel database tables schemas
+│   ├── model/                  # Directory for storing model definition and saved weights
+│   │   ├── hybrid_two_tower.pth # Pre-trained PyTorch weights exported from offline model training
+│   │   └── model.py            # PyTorch Hybrid Two-Tower neural network definitions
+│   ├── config.py               # Environment variables and database/model path configurations
+│   ├── models.py               # Pydantic request/response models
+│   └── routers.py              # REST API endpoints for healthchecks, user history, and recommendations
+├── tests/                      # Automated unit testing suite
+│   ├── conftest.py             # Pytest fixtures for in-memory SQLite DB and mocked ML/FAISS objects
+│   └── test_routers.py         # Unit tests covering API endpoints, validation, and error handling
+├── docker-compose.yml          # Multi-container orchestration for PostgreSQL, FastAPI, and Streamlit
+├── Dockerfile                  # Non-root container definition for the FastAPI backend
+├── main.py                     # FastAPI app initialization and lifespan startup (model & FAISS HNSW index)
+├── README.md                   # Project overview, architecture, and setup documentation
+└── requirements.txt            # Backend, ML, and testing dependencies
+```
 
 ---
 
